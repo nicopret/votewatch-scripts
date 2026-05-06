@@ -6,16 +6,17 @@ Terraform is the source of truth for VoteWatch AWS infrastructure in this reposi
 
 - the canonical Python download Lambda at `lambdas/download_to_s3/handler.py`
 - the Step Functions state machine that invokes that Lambda
+- the API Gateway endpoint that starts that Step Functions workflow
 - the Lambda IAM role and policies
 - the Step Functions IAM role and policy
 - the DynamoDB table for map data
+- the DynamoDB table for national and constituency election results
+- the DynamoDB table for current and historic MPs
 - the S3 bucket for geometry and artifact uploads
 
 Infrastructure is isolated by environment. `test` and `production` create separate Lambda functions, DynamoDB tables, IAM roles, and S3 buckets so test changes do not modify production resources.
 
 Manual deployment scripts are no longer the supported path. Terraform replaces the previous ad hoc deployment approach, and the canonical download Lambda is deployed only from `lambdas/download_to_s3/handler.py`.
-
-The repository also contains a separate constituency-results Lambda implementation at `lambdas/download_constituency_results/handler.py` plus a matching local CLI script. That code remains in the repo because it still shares active pipeline logic, but it is not part of the current Terraform-managed Step Functions deployment path.
 
 ## Repository Paths
 
@@ -24,8 +25,7 @@ The repository also contains a separate constituency-results Lambda implementati
 - Production variables: `infra/terraform/environments/production.tfvars`
 - Lambda source: `lambdas/download_to_s3/handler.py`
 - Lambda dependencies: `lambdas/download_to_s3/requirements.txt`
-- Constituency results Lambda source kept in repo: `lambdas/download_constituency_results/handler.py`
-- Local CLI scripts: `scripts/download_constituencies.py`, `scripts/download_constituency_results.py`
+- Local CLI scripts: `scripts/download_constituencies.py`
 
 ## Prerequisites
 
@@ -84,17 +84,13 @@ Values that matter most:
   - default: `python3.12`
 - `lambda_timeout`
   - default: `60`
+- `merge_lambda_timeout`
+  - default: `600`
 - `lambda_memory_size`
   - default: `256`
-- `step_function_default_file_url`
-  - default: `https://open-geography-portalx-ons.hub.arcgis.com/api/download/v1/items/b49f0eeb2ce540f394831ba3a514d86e/geojson?layers=0`
-  - this is the official ONS/data.gov.uk Westminster Parliamentary Constituencies (July 2024) Boundaries UK BGC GeoJSON download
-- `step_function_default_key`
-  - default: `raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson`
-
 You can keep the defaults, or override them with `-var` or a custom `.tfvars` file.
 
-For the Step Functions workflow, the default bucket is not typed manually. Terraform derives it from the environment-specific S3 bucket it creates.
+For the Step Functions workflow, the S3 bucket is not typed manually. Terraform derives it from the environment-specific S3 bucket it creates.
 
 ## How Environments Work
 
@@ -106,17 +102,31 @@ Examples:
   - test: `votewatch-test-download-to-s3`
   - production: `votewatch-production-download-to-s3`
 - Step Functions state machine:
-  - test: `votewatch-test-download-to-s3`
-  - production: `votewatch-production-download-to-s3`
+  - test: `votewatch-test-constituencies-update`
+  - production: `votewatch-production-constituencies-update`
+- HTTP API:
+  - test: `votewatch-test-constituencies-api`
+  - production: `votewatch-production-constituencies-api`
 - IAM role:
   - test: `votewatch-test-download-to-s3-role`
   - production: `votewatch-production-download-to-s3-role`
 - Step Functions IAM role:
-  - test: `votewatch-test-download-to-s3-step-functions-role`
-  - production: `votewatch-production-download-to-s3-step-functions-role`
+  - test: `votewatch-test-constituencies-update-step-functions-role`
+  - production: `votewatch-production-constituencies-update-step-functions-role`
+- API Gateway IAM role:
+  - test: `votewatch-test-constituencies-api-step-functions-role`
+  - production: `votewatch-production-constituencies-api-step-functions-role`
 - DynamoDB table:
   - test: `votewatch-test-maps`
   - production: `votewatch-production-maps`
+- National elections table:
+  - test: `votewatch-test-national-elections`
+  - production: `votewatch-production-national-elections`
+- National map table:
+  - all environments: `votewatch-national-map`
+- MPs table:
+  - test: `votewatch-test-mps`
+  - production: `votewatch-production-mps`
 - S3 bucket:
   - test: `votewatch-geometry-test-<aws-account-id>`
   - production: `votewatch-geometry-production-<aws-account-id>`
@@ -125,10 +135,9 @@ The S3 bucket name includes the AWS account ID because bucket names are globally
 
 To create a new environment safely, copy one of the existing files in `infra/terraform/environments/`, set a new `environment` value, then use that file explicitly with `-var-file`.
 
-The Step Functions default execution payload is also environment-specific:
+The Step Functions execution still uses environment-specific infrastructure, but callers must now supply the constituency source URL and destination key when they start the execution.
 
-- `bucket` comes from the environment bucket
-- `key` points to the same constituencies object path in each environment bucket by default
+Terraform also creates an HTTP API route at `POST /constituencies` for each environment. That route starts the environment-specific Step Functions state machine and passes the raw JSON request body through as the execution input.
 
 ## Initial Setup
 
@@ -246,29 +255,47 @@ That packaging step:
 
 `requests` is packaged explicitly. It is not assumed to exist in the AWS Lambda runtime.
 
-The Step Functions state machine does not hardcode a Lambda ARN. Terraform renders `infra/terraform/step_functions/download_to_s3.asl.json` with `templatefile(...)` and injects `aws_lambda_function.download_to_s3.arn`, so each environment state machine invokes its matching environment Lambda.
+The Step Functions state machine does not hardcode Lambda ARNs. Terraform renders `infra/terraform/step_functions/constituencies_update.asl.json` with `templatefile(...)` and injects the download Lambda ARN, the upload-to-Dynamo Lambda ARN, the environment-specific S3 bucket, and the `votewatch-national-map` table name.
 
-## Step Functions Default Input
+## Step Functions Download Parameters
 
-The Step Functions workflow is runnable with empty input. Terraform renders default values into the state machine so you do not need to paste JSON when starting an execution.
+The Step Functions workflow is not runnable with empty input. Callers must provide `constituenciesDownload`, `constituenciesOutput`, and `date` when starting an execution.
 
-Default behavior:
+Execution-time requirements:
 
-- `fileUrl` comes from `step_function_default_file_url`
-- `bucket` comes from the Terraform-managed S3 bucket for the selected environment
-- `key` comes from `step_function_default_key`
+- `constituenciesDownload` must be supplied by the caller
+- `constituenciesOutput` must be supplied by the caller
+- `date` must be supplied by the caller
+- the S3 bucket still comes from the Terraform-managed bucket for the selected environment
+- the downloaded GeoJSON is then uploaded into `votewatch-national-map` using:
+- partition key from slugified `features[].properties.PCON24NM`
+- sort key from the execution `date`
 
-With the current defaults, the state machine sends this shape to the Lambda:
+Example execution input:
 
 ```json
 {
-  "fileUrl": "https://open-geography-portalx-ons.hub.arcgis.com/api/download/v1/items/b49f0eeb2ce540f394831ba3a514d86e/geojson?layers=0",
-  "bucket": "<environment-specific bucket>",
-  "key": "raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson"
+  "constituenciesDownload": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Westminster_Parliamentary_Constituencies_July_2024_Boundaries_UK_BGC/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+  "constituenciesOutput": "raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson",
+  "date": "2026-05-04"
 }
 ```
 
-At the moment, execution input is not merged with these defaults. Starting the workflow with empty input is the supported path.
+If either field is missing, the workflow fails immediately with `InvalidExecutionInput`.
+
+## API Gateway
+
+Terraform creates an HTTP API for this workflow. The request body for `POST /constituencies` is passed directly to Step Functions as the execution input, so it uses the same JSON shape:
+
+```json
+{
+  "constituenciesDownload": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Westminster_Parliamentary_Constituencies_July_2024_Boundaries_UK_BGC/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
+  "constituenciesOutput": "raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson",
+  "date": "2026-05-04"
+}
+```
+
+After apply, Terraform outputs the base API endpoint and the full `constituencies_api_url`.
 
 ## Safe Deployment Checklist
 
@@ -288,12 +315,26 @@ If you mean test, the command should reference `environments/test.tfvars`. If it
 Terraform currently manages:
 
 - one environment-specific Lambda function for download-to-S3
+- one environment-specific Lambda function for merge-constituency-downloads
+- one environment-specific Lambda function for upload-json-to-dynamo
 - one environment-specific Step Functions state machine for invoking that Lambda
-- one environment-specific IAM role and inline policy for that Lambda
+- one environment-specific IAM role and inline policy for each Lambda
 - one environment-specific IAM role and inline policy for that Step Functions state machine
 - one environment-specific DynamoDB table with:
   - partition key: `slug`
   - sort key: `type`
+- one environment-specific national elections DynamoDB table with:
+  - partition key: `constituencySlug`
+  - sort key: `electionDate`
+  - GSI `ElectionDateIndex`:
+    - partition key: `electionDate`
+    - sort key: `constituencySlug`
+- one environment-specific MPs DynamoDB table with:
+  - partition key: `mpSlug`
+  - sort key: `periodStart`
+  - GSI `ConstituencyIndex`:
+    - partition key: `constituencySlug`
+    - sort key: `periodStart`
 - one environment-specific S3 bucket with:
   - server-side encryption
   - versioning

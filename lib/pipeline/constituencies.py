@@ -2,9 +2,18 @@ import os
 from pathlib import Path
 import tempfile
 from typing import Any
+import json
 from urllib.parse import unquote, urlparse
 
 DEFAULT_TIMEOUT = 30
+DEFAULT_REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/135.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/csv,application/json,application/geo+json,application/octet-stream,*/*",
+}
 
 
 def build_local_filename(file_url: str, key: str | None = None) -> str:
@@ -18,10 +27,26 @@ def build_local_filename(file_url: str, key: str | None = None) -> str:
     return filename or "downloaded_file"
 
 
+def validate_downloaded_content(data: bytes, file_url: str, key: str | None = None) -> None:
+    download_target = str(key or file_url).lower()
+    if ".geojson" not in download_target:
+        return
+
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Downloaded GeoJSON is not valid JSON for source: {file_url}") from exc
+
+    if not isinstance(document, dict) or document.get("type") != "FeatureCollection":
+        raise ValueError(
+            f"Downloaded GeoJSON is not a FeatureCollection for source: {file_url}"
+        )
+
+
 def download_constituencies(file_url: str, timeout: int = DEFAULT_TIMEOUT) -> bytes:
     import requests
 
-    response = requests.get(file_url, timeout=timeout)
+    response = requests.get(file_url, timeout=timeout, headers=DEFAULT_REQUEST_HEADERS)
     response.raise_for_status()
     return response.content
 
@@ -87,6 +112,7 @@ def run_constituencies_download(
     content_type: str | None = None,
 ) -> dict[str, Any]:
     data = download_constituencies(file_url=file_url, timeout=timeout)
+    validate_downloaded_content(data, file_url=file_url, key=key)
 
     written_bytes = None
     resolved_output_path = None

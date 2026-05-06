@@ -44,20 +44,20 @@ variable "lambda_timeout" {
   default     = 60
 }
 
+variable "merge_lambda_timeout" {
+  description = "Timeout in seconds for the merge_constituency_downloads Lambda."
+  type        = number
+  default     = 600
+}
+
 variable "lambda_memory_size" {
   description = "Lambda memory size in MB."
   type        = number
   default     = 256
 }
 
-variable "step_function_default_file_url" {
-  description = "Default official download URL used by the download_to_s3 Step Functions workflow when started with empty input."
+variable "step_function_merged_constituencies_default_key" {
+  description = "Default S3 object key used by the Step Functions workflow for the merged constituency artifact."
   type        = string
-  default     = "https://open-geography-portalx-ons.hub.arcgis.com/api/download/v1/items/b49f0eeb2ce540f394831ba3a514d86e/geojson?layers=0"
-}
-
-variable "step_function_default_key" {
-  description = "Default S3 object key used by the Step Functions workflow for the downloaded boundary file."
-  type        = string
-  default     = "raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson"
+  default     = "processed/constituencies/merged-latest.json"
 }

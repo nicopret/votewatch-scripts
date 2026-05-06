@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from lib.normalize.party import normalize_party as normalize_party_record
+
 LOGGER = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30
@@ -25,33 +27,6 @@ DEFAULT_ELECTION_DATE = "2024-07-04"
 DEFAULT_ELECTION_TYPE = "uk-parliamentary-general-election"
 DEFAULT_SCHEMA_VERSION = "2026-04-16"
 DEFAULT_OUTPUT_KEY = "processed/constituencies/latest-results.json"
-
-PARTY_NORMALIZATION = {
-    "lab": ("labour", "Labour"),
-    "labour": ("labour", "Labour"),
-    "con": ("conservative", "Conservative"),
-    "conservative": ("conservative", "Conservative"),
-    "ld": ("libdem", "Liberal Democrat"),
-    "lib dem": ("libdem", "Liberal Democrat"),
-    "liberal democrat": ("libdem", "Liberal Democrat"),
-    "liberal democrats": ("libdem", "Liberal Democrat"),
-    "snp": ("snp", "Scottish National Party"),
-    "green": ("green", "Green"),
-    "ruk": ("reform", "Reform UK"),
-    "reform": ("reform", "Reform UK"),
-    "reform uk": ("reform", "Reform UK"),
-    "ind": ("independent", "Independent"),
-    "independent": ("independent", "Independent"),
-    "sf": ("sinn-fein", "Sinn Fein"),
-    "sinn fein": ("sinn-fein", "Sinn Fein"),
-    "dup": ("dup", "Democratic Unionist Party"),
-    "uup": ("uup", "Ulster Unionist Party"),
-    "alliance": ("alliance", "Alliance"),
-    "apni": ("alliance", "Alliance"),
-    "pc": ("plaid-cymru", "Plaid Cymru"),
-    "plaid cymru": ("plaid-cymru", "Plaid Cymru"),
-    "sdlp": ("sdlp", "Social Democratic and Labour Party"),
-}
 
 REQUIRED_RESULTS_COLUMNS = {
     "ONS ID",
@@ -94,14 +69,8 @@ def parse_int(value: Any) -> int | None:
 
 
 def normalize_party(party_name: str | None, party_abbreviation: str | None = None) -> tuple[str, str]:
-    for candidate in (party_abbreviation, party_name):
-        if not candidate:
-            continue
-        key = str(candidate).strip().lower()
-        if key in PARTY_NORMALIZATION:
-            return PARTY_NORMALIZATION[key]
-    display = (party_name or party_abbreviation or "Other").strip() or "Other"
-    return "other", display
+    normalized = normalize_party_record(party_name, party_abbreviation)
+    return str(normalized["party"]), str(normalized["partyLabel"])
 
 
 def download_csv_rows(url: str, timeout: int) -> list[dict[str, str]]:

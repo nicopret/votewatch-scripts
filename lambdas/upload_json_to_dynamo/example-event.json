@@ -1,0 +1,15 @@
+{
+  "bucket": "votewatch-test",
+  "key": "processed/constituencies/merged-latest.json",
+  "tableName": "votewatch-test-national-elections",
+  "recordsPath": "nationalElectionRecords",
+  "primaryKeyMapping": {
+    "sourceField": "key",
+    "transform": "slugify",
+    "targetField": "constituencySlug"
+  },
+  "sortKeyMapping": {
+    "sourceField": "pollingDate",
+    "targetField": "electionDate"
+  }
+}

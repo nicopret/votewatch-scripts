@@ -1,0 +1,114 @@
+{
+  "Comment": "VoteWatch - Download constituency source file to S3",
+  "StartAt": "ValidateExecutionInput",
+  "States": {
+    "ValidateExecutionInput": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.constituenciesDownload",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.constituenciesOutput",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.date",
+              "IsPresent": true
+            }
+          ],
+          "Next": "DownloadConstituenciesMap"
+        }
+      ],
+      "Default": "InvalidExecutionInput"
+    },
+    "DownloadConstituenciesMap": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${download_lambda_arn}",
+        "Payload": {
+          "fileUrl.$": "$.constituenciesDownload",
+          "bucket": "${bucket_name}",
+          "key.$": "$.constituenciesOutput"
+        }
+      },
+      "ResultPath": "$.constituenciesMapResult",
+      "Next": "CheckConstituenciesMapDownload",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "Failure"
+        }
+      ]
+    },
+    "CheckConstituenciesMapDownload": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.constituenciesMapResult.Payload.status",
+          "StringEquals": "ok",
+          "Next": "UploadNationalMapToDynamo"
+        }
+      ],
+      "Default": "Failure"
+    },
+    "UploadNationalMapToDynamo": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${upload_json_to_dynamo_lambda_arn}",
+        "Payload": {
+          "bucket": "${bucket_name}",
+          "key.$": "$.constituenciesOutput",
+          "tableName": "${national_map_table_name}",
+          "recordsPath": "features",
+          "primaryKeyMapping": {
+            "sourceField": "properties.PCON24NM",
+            "transform": "slugify",
+            "targetField": "constituencySlug"
+          },
+          "sortKeyMapping": {
+            "sourceValue.$": "$.date",
+            "targetField": "date"
+          }
+        }
+      },
+      "ResultPath": "$.uploadNationalMapToDynamoResult",
+      "Next": "CheckUploadNationalMapToDynamo",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "Failure"
+        }
+      ]
+    },
+    "CheckUploadNationalMapToDynamo": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.uploadNationalMapToDynamoResult.Payload.status",
+          "StringEquals": "ok",
+          "Next": "Success"
+        }
+      ],
+      "Default": "Failure"
+    },
+    "Success": {
+      "Type": "Succeed"
+    },
+    "Failure": {
+      "Type": "Fail",
+      "Error": "VoteWatchPipelineFailed",
+      "Cause": "One or more pipeline Lambda steps failed"
+    },
+    "InvalidExecutionInput": {
+      "Type": "Fail",
+      "Error": "InvalidExecutionInput",
+      "Cause": "Execution input must include constituenciesDownload, constituenciesOutput, and date"
+    }
+  }
+}

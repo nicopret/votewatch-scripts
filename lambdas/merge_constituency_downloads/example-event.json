@@ -1,0 +1,6 @@
+{
+  "bucket": "votewatch-test-data",
+  "constituenciesKey": "raw/constituencies/uk-westminster-parliamentary-constituencies-july-2024-bgc.geojson",
+  "resultsKey": "raw/constituencies/results/uk-parliament-general-election-2024-candidacies.csv",
+  "outputKey": "processed/constituencies/merged-latest.json"
+}
